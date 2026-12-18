@@ -39,7 +39,7 @@ SPEED_KEYS = dict(zip((pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4), SPEEDS))
 class SimulatorApp:
     def __init__(self, civilizations=DEFAULT_CIVILIZATIONS, seed=None):
         self.screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.RESIZABLE)
-        pygame.display.set_caption(APP_TITLE + " | Milestone 3")
+        pygame.display.set_caption(APP_TITLE + " | Milestone 4")
         self.clock = pygame.time.Clock()
         self.font = pygame.font.SysFont("segoeui", 16)
         self.small = pygame.font.SysFont("segoeui", 13)
@@ -99,7 +99,7 @@ class SimulatorApp:
     def draw_topbar(self):
         pygame.draw.rect(self.screen, PANEL, (0, 0, self.screen.get_width(), TOP_BAR_HEIGHT))
         self.screen.blit(self.title_font.render("CIVILIZATION WAR SIMULATOR", True, TEXT), (18, 7))
-        self.screen.blit(self.small.render("MILESTONE 3  |  MILITARY AND CONQUEST AI", True, MUTED), (20, 34))
+        self.screen.blit(self.small.render("MILESTONE 4  |  SETTLEMENT CONQUEST AND DYNAMIC TERRITORY", True, MUTED), (20, 34))
         labels = {"new": "New world [N]", "territory": "Territory [T]",
                   "resources": "Resources [R]", "controls": "Controls"}
         for key, rect in self.buttons().items():
@@ -111,7 +111,8 @@ class SimulatorApp:
         w, h = self.screen.get_size()
         pygame.draw.rect(self.screen, PANEL, (0, h - BOTTOM_BAR_HEIGHT, w, BOTTOM_BAR_HEIGHT))
         state = "PAUSED" if self.sim.paused else f"{self.sim.speed}x"
-        left = f"{state}  |  Time {self.sim.time:.0f}s  |  {self.status}"
+        outcome = "VICTORY" if self.world.victory else self.status
+        left = f"{state}  |  Time {self.sim.time:.0f}s  |  {outcome}"
         right = (f"Zoom {self.camera.zoom:.2f}x  |  {len(self.sim.military.units)} units  |  "
                  f"{self.sim.military.deaths} fallen  |  {self.clock.get_fps():.0f} FPS")
         self.screen.blit(self.small.render(left, True, MUTED), (14, h - 26))
@@ -240,3 +241,5 @@ class SimulatorApp:
             if running:
                 self.sim.advance(elapsed)
                 self.draw()
+
+

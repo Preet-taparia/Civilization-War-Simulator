@@ -3,19 +3,68 @@ import pygame
 from interface.theme import ACCENT, LINE, MUTED, PANEL, TEXT
 
 SECTIONS = [
-    ("Camera", [("Pan camera", "Right mouse drag"), ("Alternative pan", "Middle mouse drag"),
-                ("Zoom in", "Wheel up"), ("Zoom out", "Wheel down"),
-                ("Fit world to screen", "F"), ("Center camera", "C")]),
-    ("World", [("Generate new world", "N"), ("Toggle grid", "G"), ("Toggle minimap", "M"),
-               ("Toggle territory overlay", "T"), ("Toggle resource overlay", "R")]),
-    ("Simulation", [("Pause or resume", "Space"), ("Normal speed", "1"), ("2x speed", "2"),
-                    ("4x speed", "3"), ("8x speed", "4")]),
-    ("Military overlays", [("Show units", "U"), ("Army destinations", "V"),
-                           ("Attack targets", "X"), ("Army influence", "I")]),
-    ("Information", [("Inspect tile or unit", "Left click"), ("Select civilization", "Click in sidebar"),
-                     ("Scroll sidebar or panel", "Wheel"), ("Open controls", "Controls button"),
-                     ("Close panel", "Escape"), ("Clear selection", "Escape"),
-                     ("Quit (nothing selected)", "Escape")]),
+    (
+        "Camera",
+        [
+            ("Pan camera", "Right mouse drag"),
+            ("Alternative pan", "Middle mouse drag"),
+            ("Zoom in", "Wheel up"),
+            ("Zoom out", "Wheel down"),
+            ("Fit world to screen", "F"),
+            ("Center camera", "C"),
+        ],
+    ),
+    (
+        "World",
+        [
+            ("Generate new world", "N"),
+            ("Toggle grid", "G"),
+            ("Toggle minimap", "M"),
+            ("Toggle territory overlay", "T"),
+            ("Toggle resource overlay", "R"),
+        ],
+    ),
+    (
+        "Simulation",
+        [
+            ("Pause or resume", "Space"),
+            ("Normal speed", "1"),
+            ("2x speed", "2"),
+            ("4x speed", "3"),
+            ("8x speed", "4"),
+        ],
+    ),
+    (
+        "Military overlays",
+        [
+            ("Show units", "U"),
+            ("Army destinations", "V"),
+            ("Attack targets", "X"),
+            ("Army influence", "I"),
+        ],
+    ),
+    (
+        "Conquest",
+        [
+            ("Capture a settlement", "Hold it with a larger force"),
+            ("Stop an occupation", "Move defenders into the settlement"),
+            ("Capital capture", "Takes longer and weakens the owner"),
+            ("Civilization elimination", "Lose every settlement"),
+            ("Victory", "Become the last surviving civilization"),
+        ],
+    ),
+    (
+        "Information",
+        [
+            ("Inspect tile or unit", "Left click"),
+            ("Select civilization", "Click in sidebar"),
+            ("Scroll sidebar or panel", "Wheel"),
+            ("Open controls", "Controls button"),
+            ("Close panel", "Escape"),
+            ("Clear selection", "Escape"),
+            ("Quit (nothing selected)", "Escape"),
+        ],
+    ),
 ]
 
 
@@ -48,11 +97,18 @@ class ControlsPanel:
         self.layout(screen.get_size())
         pygame.draw.rect(screen, PANEL, self.rect, border_radius=8)
         pygame.draw.rect(screen, ACCENT, self.rect, 1, border_radius=8)
-        screen.blit(title.render("CONTROLS", True, TEXT), (self.rect.x + 18, self.rect.y + 12))
+        screen.blit(
+            title.render("CONTROLS", True, TEXT), (self.rect.x + 18, self.rect.y + 12)
+        )
         pygame.draw.rect(screen, LINE, self.close_rect, border_radius=4)
         label = small.render("Close", True, TEXT)
         screen.blit(label, label.get_rect(center=self.close_rect.center))
-        body = pygame.Rect(self.rect.x + 8, self.rect.y + 52, self.rect.width - 16, self.rect.height - 60)
+        body = pygame.Rect(
+            self.rect.x + 8,
+            self.rect.y + 52,
+            self.rect.width - 16,
+            self.rect.height - 60,
+        )
         screen.set_clip(body)
         y = body.y - self.scroll
         for heading, rows in SECTIONS:

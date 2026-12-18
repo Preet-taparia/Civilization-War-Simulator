@@ -23,6 +23,9 @@ class MilitaryAI:
 
     def update(self, now):
         for civ in self.world.civilizations:
+            if civ.eliminated:
+                self.status[civ.civilization_id] = "Eliminated"
+                continue
             if now >= self.next_think[civ.civilization_id]:
                 self.next_think[civ.civilization_id] = now + AI_INTERVAL
                 self.think(civ, now)
@@ -47,8 +50,7 @@ class MilitaryAI:
 
     def order(self, army, kind, tile, formation, target=""):
         grid = self.world.grid
-        component = grid.component[self.world.civilizations[army.civilization_id - 1].capital[1]][
-            self.world.civilizations[army.civilization_id - 1].capital[0]]
+        component = grid.component[int(army.y)][int(army.x)]
         goal = grid.nearest_walkable(tile[0], tile[1], component)
         if goal is None:
             return
@@ -76,16 +78,20 @@ class MilitaryAI:
             self.status[civ_id] = "No military"
             return
         threat = self.threatened_settlement(civ)
+        home = min(civ.settlements, key=lambda s: (s.x - civ.capital[0]) ** 2 + (s.y - civ.capital[1]) ** 2) if civ.settlements else None
+        if home is None:
+            self.status[civ_id] = "No settlements"
+            return
         status = "Patrolling"
         for army in armies:
             friendly, enemy = self.local_strength(army.x, army.y, civ_id)
             if enemy > max(friendly, army.strength * 0.5) * RETREAT_RATIO:
-                self.order(army, "retreat", civ.capital, "defensive", "Capital")
+                self.order(army, "retreat", (home.x, home.y), "defensive", home.name)
                 status = "Retreating"
             elif army.role == "guard":
-                near = threat and math.dist((threat.x, threat.y), civ.capital) <= 35
-                post = (threat.x, threat.y) if near else civ.capital
-                self.order(army, "defend", post, "defensive", threat.name if near else "Capital")
+                near = threat and math.dist((threat.x, threat.y), (home.x, home.y)) <= 35
+                post = (threat.x, threat.y) if near else (home.x, home.y)
+                self.order(army, "defend", post, "defensive", threat.name if near else home.name)
                 if near:
                     status = "Defending"
             elif threat:
@@ -111,7 +117,9 @@ class MilitaryAI:
         grid = self.world.grid
         home = grid.component[civ.capital[1]][civ.capital[0]]
         options = [s for s in self.world.settlements
-                   if s.civilization_id != civ.civilization_id and grid.component[s.y][s.x] == home]
+                   if s.civilization_id != civ.civilization_id
+                   and not self.world.civ_by_id(s.civilization_id).eliminated
+                   and grid.component[s.y][s.x] == home]
         if army.order == "attack":
             for s in options:
                 if s.name == army.target:
@@ -130,10 +138,15 @@ class MilitaryAI:
         if army.order == "patrol" and army.path:
             return
         rng = self.rng[civ.civilization_id]
-        cx, cy = civ.capital
+        home = min(civ.settlements, key=lambda s: (s.x - civ.capital[0]) ** 2 + (s.y - civ.capital[1]) ** 2) if civ.settlements else None
+        if home is None:
+            return
+        cx, cy = home.x, home.y
         for _ in range(12):
             x, y = cx + rng.randint(-22, 22), cy + rng.randint(-22, 22)
             owner = self.world.civilization_at(x, y)
             if owner and owner.civilization_id == civ.civilization_id and self.world.grid.walkable(x, y):
                 self.order(army, "patrol", (x, y), "balanced", "Territory")
                 return
+
+

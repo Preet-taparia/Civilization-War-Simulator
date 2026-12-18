@@ -37,3 +37,5 @@ def fractal_noise(width, height, seed, octaves=4):
         for x in range(width):
             result[y][x] /= total_weight
     return result
+
+

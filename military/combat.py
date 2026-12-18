@@ -76,3 +76,5 @@ def may_chase(army, target):
         dx, dy = army.destination[0] - target.x, army.destination[1] - target.y
         return dx * dx + dy * dy <= CHASE_LEASH ** 2
     return True
+
+

@@ -120,3 +120,5 @@ class Grid:
                     h = (max(ax, ay) + 0.414 * min(ax, ay)) * 1.15
                     heapq.heappush(heap, (ng + h, ng, (nx, ny)))
         return None
+
+

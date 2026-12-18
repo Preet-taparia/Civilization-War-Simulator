@@ -69,6 +69,12 @@ class Sidebar:
             line(f"Owner: {owner.name if owner else 'Unclaimed'}")
             if town:
                 line(town.name)
+                capture = app.sim.conquest.progress.get(town.settlement_id)
+                if capture and capture["value"] > 0:
+                    attacker = world.civ_by_id(capture["attacker"])
+                    line(f"Under occupation: {capture['value'] * 100:.0f}%")
+                    if attacker:
+                        line(f"Occupying force: {attacker.name}")
             if node:
                 line(f"Deposit: {node.resource_type.title()} ({node.amount})")
         heading(f"CIVILIZATIONS ({len(world.civilizations)})")
@@ -105,8 +111,19 @@ class Sidebar:
             line(f"Capital: {civ.capital[0]}, {civ.capital[1]}")
             line(f"Territory: {civ.territory_tiles:,} tiles")
             line(f"Settlements: {len(civ.settlements)}")
+            line(f"Status: {'Eliminated' if civ.eliminated else 'Active'}")
+            if civ.capital_lost:
+                line("Capital lost", (230, 115, 85))
             heading("RESOURCES")
             for name, amount in civ.resources.items():
                 line(f"{name.title()}: {amount}")
+        heading("RECENT WAR EVENTS")
+        events = list(reversed(sim.conquest.events[-9:]))
+        if not events:
+            line("No captures recorded")
+        for event_time, message in events:
+            line(f"{event_time:,.0f}s  {message}", TEXT, app.small, 28)
         self.content_height = y + self.scroll - self.rect.y + 10
         screen.set_clip(None)
+
+

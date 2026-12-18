@@ -14,6 +14,7 @@ from config import (
     SIM_STEP,
     STARTING_UNITS,
 )
+from engine.conquest import ConquestSystem
 from military.armies import Military
 from military.combat import SpatialHash, acquire_target, attack, in_reach, may_chase
 from military.military_ai import MilitaryAI
@@ -27,6 +28,7 @@ class Simulation:
         self.military = Military()
         self.spatial = SpatialHash()
         self.ai = MilitaryAI(world, self.military, self.spatial)
+        self.conquest = ConquestSystem(world, self.military)
         self.rng = random.Random(world.seed + 77)
         self.speed = 1
         self.paused = False
@@ -59,6 +61,7 @@ class Simulation:
 
     def step(self, dt):
         self.time += dt
+        self.world.simulation_time = self.time
         self.ticks += 1
         self.path_budget = PATHS_PER_STEP
         if self.time >= self.next_economy:
@@ -75,11 +78,15 @@ class Simulation:
             if unit.alive:
                 self.update_unit(unit, dt)
         self.military.remove_dead()
+        self.conquest.update(self.time, dt)
 
     def collect_income(self):
         for civ in self.world.civilizations:
+            if civ.eliminated:
+                continue
+            settlement_factor = max(0.55, min(2.0, 0.7 + len(civ.settlements) * 0.22))
             for key, value in BASE_INCOME.items():
-                civ.resources[key] += value
+                civ.resources[key] += int(value * settlement_factor)
         for node in self.world.resources:
             owner = self.world.civilization_at(node.x, node.y)
             if owner and node.amount > 0:
@@ -89,13 +96,15 @@ class Simulation:
 
     def recruit_all(self):
         for civ in self.world.civilizations:
+            if civ.eliminated or not civ.settlements:
+                continue
             if len(self.military.civ_units(civ.civilization_id)) >= MAX_UNITS_PER_CIV:
                 continue
             options = [k for k in RECRUIT_WEIGHTS if can_afford(civ.resources, k)]
             if not options or not civ.settlements:
                 continue
             kind = self.rng.choices(options, [RECRUIT_WEIGHTS[k] for k in options])[0]
-            place = civ.settlements[0]
+            place = min(civ.settlements, key=lambda s: len(self.military.civ_units(civ.civilization_id)) if s.settlement_type == "capital" else 0)
             if len(civ.settlements) > 1 and self.rng.random() < 0.35:
                 place = self.rng.choice(civ.settlements[1:])
             self.recruit(civ, kind, (place.x, place.y))
@@ -108,7 +117,10 @@ class Simulation:
         return self.spawn(civ, kind, tile)
 
     def spawn(self, civ, kind, tile):
-        cx, cy = civ.capital
+        home = min(civ.settlements, key=lambda s: (s.x - civ.capital[0]) ** 2 + (s.y - civ.capital[1]) ** 2) if civ.settlements else None
+        if home is None:
+            return None
+        cx, cy = home.x, home.y
         spot = self.grid.nearest_walkable(tile[0], tile[1], self.grid.component[cy][cx])
         if spot is None:
             return None
@@ -221,5 +233,8 @@ class Simulation:
         counts = {k: 0 for k in RECRUIT_WEIGHTS}
         for u in units:
             counts[u.unit_type] += 1
+        civ = self.world.civ_by_id(civ_id)
         return {"total": len(units), "counts": counts, "armies": armies,
-                "strength": sum(u.strength for u in units), "status": self.ai.status[civ_id]}
+                "strength": sum(u.strength for u in units), "status": "Eliminated" if civ.eliminated else self.ai.status[civ_id]}
+
+

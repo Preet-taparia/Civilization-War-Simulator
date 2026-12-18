@@ -98,3 +98,5 @@ class Military:
         for army_id in [a.army_id for a in self.armies.values() if not a.units]:
             del self.armies[army_id]
         self.deaths += len(dead)
+
+

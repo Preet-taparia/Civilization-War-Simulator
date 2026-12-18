@@ -45,6 +45,7 @@ class Settlement:
     x: int
     y: int
     settlement_type: str
+    founded_by: int = 0
 
 
 @dataclass
@@ -64,6 +65,9 @@ class Civilization:
     capital: tuple
     territory_tiles: int = 0
     settlements: list = field(default_factory=list)
+    eliminated: bool = False
+    capital_lost: bool = False
+    status: str = "Active"
     resources: dict = field(default_factory=lambda: {
         "food": 250, "wood": 180, "stone": 120, "iron": 40, "gold": 75
     })
@@ -81,6 +85,9 @@ class World:
         self.ownership = []
         self.settlements = []
         self.resources = []
+        self.territory_revision = 0
+        self.simulation_time = 0.0
+        self.victory = False
         self.generate()
 
     def generate(self):
@@ -114,6 +121,7 @@ class World:
         self._assign_territories()
         self._place_settlements(rng)
         self._place_resources(rng)
+        self.recalculate_territory()
 
     def _land_candidates(self):
         if not self.grid.sizes:
@@ -200,7 +208,7 @@ class World:
         next_id = 1
         for civ in self.civilizations:
             cx, cy = civ.capital
-            capital = Settlement(next_id, civ.civilization_id, f"{civ.name} Capital", cx, cy, "capital")
+            capital = Settlement(next_id, civ.civilization_id, f"{civ.name} Capital", cx, cy, "capital", civ.civilization_id)
             next_id += 1
             civ.settlements = [capital]
             self.settlements.append(capital)
@@ -247,11 +255,49 @@ class World:
             occupied.add((x, y))
             resource_id += 1
 
+
+    def civ_by_id(self, civ_id):
+        if 1 <= civ_id <= len(self.civilizations):
+            civ = self.civilizations[civ_id - 1]
+            if civ.civilization_id == civ_id:
+                return civ
+        return next((c for c in self.civilizations if c.civilization_id == civ_id), None)
+
+    def recalculate_territory(self):
+        self.ownership = [[0 for _ in range(self.width)] for _ in range(self.height)]
+        for civ in self.civilizations:
+            civ.territory_tiles = 0
+        sources = [s for s in self.settlements if not self.civ_by_id(s.civilization_id).eliminated]
+        radius = max(15, int(min(self.width, self.height) * 0.13))
+        radius_sq = radius * radius
+        for y in range(self.height):
+            for x in range(self.width):
+                if self.tiles[y][x] == "water":
+                    continue
+                best_owner = 0
+                best_score = radius_sq + 1
+                for settlement in sources:
+                    dx = x - settlement.x
+                    dy = y - settlement.y
+                    distance = dx * dx + dy * dy
+                    if settlement.settlement_type == "capital":
+                        distance *= 0.82
+                    if distance < best_score:
+                        best_score = distance
+                        best_owner = settlement.civilization_id
+                if best_owner and best_score <= radius_sq:
+                    self.ownership[y][x] = best_owner
+                    civ = self.civ_by_id(best_owner)
+                    if civ:
+                        civ.territory_tiles += 1
+        self.territory_revision += 1
+
     def civilization_at(self, x, y):
         if 0 <= x < self.width and 0 <= y < self.height:
             owner = self.ownership[y][x]
             if owner:
-                return self.civilizations[owner - 1]
+                civ = self.civ_by_id(owner)
+                return civ if civ and not civ.eliminated else None
         return None
 
     def resource_at(self, x, y):
@@ -272,3 +318,5 @@ class World:
             for biome in row:
                 counts[biome] += 1
         return counts
+
+

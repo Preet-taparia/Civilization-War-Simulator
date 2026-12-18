@@ -41,8 +41,25 @@ class MapRenderer:
                     color = blend(color, world.civilizations[owner - 1].color)
                 self.claimed.set_at((x, y), color)
         self.minis = {}
+        self.claimed_revision = world.territory_revision
+
+    def refresh_territory(self):
+        if self.claimed_revision == self.world.territory_revision:
+            return
+        for y in range(self.world.height):
+            for x in range(self.world.width):
+                color = BIOMES[self.world.tiles[y][x]]
+                owner = self.world.ownership[y][x]
+                if owner:
+                    civ = self.world.civ_by_id(owner)
+                    if civ:
+                        color = blend(color, civ.color)
+                self.claimed.set_at((x, y), color)
+        self.claimed_revision = self.world.territory_revision
+        self.minis.clear()
 
     def draw(self, screen, camera, sim, flags, selected_tile, selected_unit):
+        self.refresh_territory()
         world, view, tile = self.world, camera.viewport, camera.tile
         screen.set_clip(view)
         screen.fill((15, 20, 24), view)
@@ -72,7 +89,7 @@ class MapRenderer:
                 if gx0 <= node.x < gx1 and gy0 <= node.y < gy1:
                     pygame.draw.circle(screen, RESOURCE_COLORS[node.resource_type],
                                        camera.grid_to_screen(node.x + 0.5, node.y + 0.5), radius)
-        self.draw_settlements(screen, camera)
+        self.draw_settlements(screen, camera, sim)
         if flags["units"]:
             self.draw_units(screen, camera, sim)
         if flags["destinations"]:
@@ -98,12 +115,12 @@ class MapRenderer:
         screen.set_clip(None)
         pygame.draw.rect(screen, (65, 76, 86), view, 1)
 
-    def draw_settlements(self, screen, camera):
+    def draw_settlements(self, screen, camera, sim):
         for s in self.world.settlements:
             sx, sy = camera.grid_to_screen(s.x + 0.5, s.y + 0.5)
             if not camera.viewport.collidepoint(sx, sy):
                 continue
-            color = self.world.civilizations[s.civilization_id - 1].color
+            color = self.world.civ_by_id(s.civilization_id).color
             capital = s.settlement_type == "capital"
             size = max(4, min(10, int(camera.tile * (0.65 if capital else 0.42))))
             if capital:
@@ -113,6 +130,13 @@ class MapRenderer:
             else:
                 pygame.draw.circle(screen, color, (sx, sy), size)
                 pygame.draw.circle(screen, DARK, (sx, sy), size + 1, 2)
+            capture = sim.conquest.progress.get(s.settlement_id)
+            if capture and capture["value"] > 0:
+                attacker = self.world.civ_by_id(capture["attacker"])
+                if attacker:
+                    rect = pygame.Rect(sx - size - 4, sy - size - 4, (size + 4) * 2, (size + 4) * 2)
+                    pygame.draw.arc(screen, attacker.color, rect, -math.pi / 2,
+                                    -math.pi / 2 + math.tau * capture["value"], 3)
 
     def draw_units(self, screen, camera, sim):
         view = camera.viewport.inflate(20, 20)
@@ -157,9 +181,9 @@ class MapRenderer:
     def draw_minimap(self, screen, camera, sim, flags):
         world = self.world
         mini = pygame.Rect(camera.viewport.right - 170, camera.viewport.y + 10, 160, 112)
-        key = flags["territory"]
+        key = (flags["territory"], world.territory_revision)
         if key not in self.minis:
-            self.minis[key] = pygame.transform.scale(self.claimed if key else self.plain, mini.size)
+            self.minis[key] = pygame.transform.scale(self.claimed if flags["territory"] else self.plain, mini.size)
         screen.blit(self.minis[key], mini)
         sx, sy = mini.width / world.width, mini.height / world.height
         for s in world.settlements:
@@ -174,3 +198,5 @@ class MapRenderer:
         window = pygame.Rect(mini.x + gx0 * sx, mini.y + gy0 * sy, (gx1 - gx0) * sx, (gy1 - gy0) * sy)
         pygame.draw.rect(screen, (255, 255, 255), window.clip(mini), 1)
         pygame.draw.rect(screen, (230, 235, 240), mini, 1)
+
+

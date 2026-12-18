@@ -54,3 +54,5 @@ def pay(resources, unit_type):
     for key, value in UNIT_STATS[unit_type]["cost"].items():
         resources[key] -= value
     return True
+
+
