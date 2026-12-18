@@ -1,11 +1,10 @@
+import math
 import random
-import time
 
 import pygame
 
 from config import (
     APP_TITLE,
-    BASE_TILE_SIZE,
     BOTTOM_BAR_HEIGHT,
     DEFAULT_CIVILIZATIONS,
     DEFAULT_MAX_HEIGHT,
@@ -13,342 +12,231 @@ from config import (
     DEFAULT_MIN_HEIGHT,
     DEFAULT_MIN_WIDTH,
     FPS,
-    MAX_ZOOM,
-    MIN_ZOOM,
+    MIN_WINDOW_HEIGHT,
+    MIN_WINDOW_WIDTH,
     PANEL_WIDTH,
+    SPEEDS,
     TOP_BAR_HEIGHT,
     WINDOW_HEIGHT,
     WINDOW_WIDTH,
+    ZOOM_STEP,
 )
-from engine.world import BIOMES, RESOURCE_COLORS, World
+from engine.camera import Camera
+from engine.simulation import Simulation
+from engine.world import World
+from interface.controls_panel import ControlsPanel
+from interface.overlays import MapRenderer
+from interface.sidebar import Sidebar
+from interface.theme import ACCENT, BG, MUTED, OFF, PANEL, TEXT
 
-BG = (22, 27, 33)
-PANEL = (31, 38, 46)
-TEXT = (229, 234, 239)
-MUTED = (158, 169, 180)
-ACCENT = (89, 166, 220)
+TOGGLE_KEYS = {
+    pygame.K_g: "grid", pygame.K_m: "minimap", pygame.K_t: "territory", pygame.K_r: "resources",
+    pygame.K_u: "units", pygame.K_v: "destinations", pygame.K_x: "targets", pygame.K_i: "influence",
+}
+SPEED_KEYS = dict(zip((pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4), SPEEDS))
+
 
 class SimulatorApp:
-    def __init__(self):
+    def __init__(self, civilizations=DEFAULT_CIVILIZATIONS, seed=None):
         self.screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.RESIZABLE)
-        pygame.display.set_caption(APP_TITLE + " | Milestone 2")
+        pygame.display.set_caption(APP_TITLE + " | Milestone 3")
         self.clock = pygame.time.Clock()
         self.font = pygame.font.SysFont("segoeui", 16)
         self.small = pygame.font.SysFont("segoeui", 13)
-        self.title_font = pygame.font.SysFont("segoeui", 20, bold=True)
-        self.civ_count = DEFAULT_CIVILIZATIONS
-        self.seed = random.randint(10000, 99999999)
-        self.world = None
-        self.zoom = 1.0
-        self.camera_x = 0.0
-        self.camera_y = 0.0
-        self.dragging = False
+        self.title_font = pygame.font.SysFont("segoeui", 18, bold=True)
+        self.civ_count = civilizations
+        self.flags = {"grid": False, "minimap": True, "territory": True, "resources": True,
+                      "units": True, "destinations": False, "targets": False, "influence": False}
+        self.controls = ControlsPanel()
+        self.sidebar = Sidebar()
+        self.drag_button = None
         self.last_mouse = (0, 0)
-        self.show_grid = False
-        self.show_starts = True
-        self.show_minimap = True
-        self.show_territory = True
-        self.show_resources = True
-        self.selected_civ_id = 1
-        self.selected_tile = None
-        self.status = "Ready"
-        self.generation_ms = 0.0
-        self.generate_world()
+        self.sim = None
+        self.generate_world(seed)
 
-    def generate_world(self):
-        started = time.perf_counter()
-        self.seed = random.randint(10000, 99999999)
-        self.width = random.randint(DEFAULT_MIN_WIDTH, DEFAULT_MAX_WIDTH)
-        self.height = random.randint(DEFAULT_MIN_HEIGHT, DEFAULT_MAX_HEIGHT)
-        self.world = World(self.width, self.height, self.seed, self.civ_count)
-        self.generation_ms = (time.perf_counter() - started) * 1000
-        self.selected_civ_id = self.world.civilizations[0].civilization_id if self.world.civilizations else 0
+    def generate_world(self, seed=None):
+        rng = random.Random(seed) if seed is not None else random.Random()
+        seed = seed if seed is not None else rng.randint(10000, 99999999)
+        width = rng.randint(DEFAULT_MIN_WIDTH, DEFAULT_MAX_WIDTH)
+        height = rng.randint(DEFAULT_MIN_HEIGHT, DEFAULT_MAX_HEIGHT)
+        speed = self.sim.speed if self.sim else 1
+        self.world = World(width, height, seed, self.civ_count)
+        self.sim = Simulation(self.world)
+        self.sim.speed = speed
+        self.renderer = MapRenderer(self.world)
+        self.camera = Camera(width, height, self.map_rect())
+        self.selected_civ_id = 1 if self.world.civilizations else 0
         self.selected_tile = None
-        self.fit_map()
+        self.selected_unit = 0
+        self.drag_button = None
+        self.sidebar.scroll = 0
         self.status = f"Generated {len(self.world.civilizations)} civilizations"
+        self.clock.tick()
 
     def map_rect(self):
         w, h = self.screen.get_size()
-        return pygame.Rect(12, TOP_BAR_HEIGHT + 10, max(100, w - PANEL_WIDTH - 30),
-                          max(100, h - TOP_BAR_HEIGHT - BOTTOM_BAR_HEIGHT - 22))
+        return pygame.Rect(12, TOP_BAR_HEIGHT + 10, max(100, w - PANEL_WIDTH - 24),
+                           max(100, h - TOP_BAR_HEIGHT - BOTTOM_BAR_HEIGHT - 20))
 
-    def tile_size(self):
-        return max(2, BASE_TILE_SIZE * self.zoom)
-
-    def draw_text(self, text, x, y, color=TEXT, font=None):
-        surface = (font or self.font).render(str(text), True, color)
-        self.screen.blit(surface, (x, y))
-        return surface.get_height()
-
-    def fit_map(self):
-        rect = self.map_rect()
-        scale = min(rect.width / (self.width * BASE_TILE_SIZE), rect.height / (self.height * BASE_TILE_SIZE))
-        self.zoom = max(MIN_ZOOM, min(MAX_ZOOM, scale))
-        self.camera_x = 0.0
-        self.camera_y = 0.0
+    def buttons(self):
+        w = self.screen.get_width()
+        return {"new": pygame.Rect(w - 474, 12, 105, 34), "territory": pygame.Rect(w - 361, 12, 110, 34),
+                "resources": pygame.Rect(w - 243, 12, 117, 34), "controls": pygame.Rect(w - 118, 12, 104, 34)}
 
     def draw(self):
         self.screen.fill(BG)
+        self.renderer.draw(self.screen, self.camera, self.sim, self.flags,
+                           self.selected_tile, self.selected_unit)
+        if self.flags["minimap"]:
+            self.renderer.draw_minimap(self.screen, self.camera, self.sim, self.flags)
+        self.sidebar.draw(self)
         self.draw_topbar()
-        self.draw_map()
-        self.draw_sidebar()
         self.draw_bottom_bar()
+        if self.controls.visible:
+            self.controls.draw(self.screen, self.font, self.small, self.title_font)
         pygame.display.flip()
 
     def draw_topbar(self):
-        w = self.screen.get_width()
-        pygame.draw.rect(self.screen, PANEL, (0, 0, w, TOP_BAR_HEIGHT))
-        self.draw_text("CIVILIZATION WAR SIMULATOR", 18, 7, TEXT, self.title_font)
-        self.draw_text("MILESTONE 2  |  CIVILIZATIONS, TERRITORY AND RESOURCES", 20, 34, MUTED, self.small)
-        buttons = [
-            (pygame.Rect(w - 370, 12, 105, 34), "New world [N]"),
-            (pygame.Rect(w - 255, 12, 110, 34), "Territory [T]"),
-            (pygame.Rect(w - 135, 12, 117, 34), "Resources [R]")
-        ]
-        for rect, label in buttons:
-            color = ACCENT if ("Territory" not in label or self.show_territory) and ("Resources" not in label or self.show_resources) else (75, 87, 98)
-            pygame.draw.rect(self.screen, color, rect, border_radius=5)
-            surf = self.small.render(label, True, (255, 255, 255))
-            self.screen.blit(surf, surf.get_rect(center=rect.center))
-
-    def _blend(self, base, overlay, alpha=0.34):
-        return tuple(int(base[i] * (1 - alpha) + overlay[i] * alpha) for i in range(3))
-
-    def draw_map(self):
-        rect = self.map_rect()
-        pygame.draw.rect(self.screen, (15, 20, 24), rect)
-        pygame.draw.rect(self.screen, (65, 76, 86), rect, 1)
-        tile = self.tile_size()
-        start_x = max(0, int(self.camera_x // tile))
-        start_y = max(0, int(self.camera_y // tile))
-        end_x = min(self.width, int((self.camera_x + rect.width) // tile) + 2)
-        end_y = min(self.height, int((self.camera_y + rect.height) // tile) + 2)
-        for y in range(start_y, end_y):
-            for x in range(start_x, end_x):
-                sx = rect.x + x * tile - self.camera_x
-                sy = rect.y + y * tile - self.camera_y
-                biome = self.world.tiles[y][x]
-                color = BIOMES[biome]
-                owner = self.world.ownership[y][x]
-                if self.show_territory and owner:
-                    civ_color = self.world.civilizations[owner - 1].color
-                    color = self._blend(color, civ_color, 0.43)
-                cell = pygame.Rect(round(sx), round(sy), max(1, round(tile + 0.5)), max(1, round(tile + 0.5)))
-                pygame.draw.rect(self.screen, color, cell)
-                if self.show_grid and tile >= 7:
-                    pygame.draw.rect(self.screen, (0, 0, 0), cell, 1)
-        if self.show_resources:
-            for node in self.world.resources:
-                sx = rect.x + (node.x + 0.5) * tile - self.camera_x
-                sy = rect.y + (node.y + 0.5) * tile - self.camera_y
-                if rect.collidepoint(sx, sy):
-                    radius = max(2, min(5, int(tile * 0.28)))
-                    pygame.draw.circle(self.screen, RESOURCE_COLORS[node.resource_type], (round(sx), round(sy)), radius)
-        for settlement in self.world.settlements:
-            sx = rect.x + (settlement.x + 0.5) * tile - self.camera_x
-            sy = rect.y + (settlement.y + 0.5) * tile - self.camera_y
-            if not rect.collidepoint(sx, sy):
-                continue
-            civ = self.world.civilizations[settlement.civilization_id - 1]
-            size = max(4, min(10, int(tile * (0.65 if settlement.settlement_type == "capital" else 0.42))))
-            if settlement.settlement_type == "capital":
-                points = [(sx, sy - size), (sx + size, sy), (sx, sy + size), (sx - size, sy)]
-                pygame.draw.polygon(self.screen, (25, 28, 32), [(round(px), round(py)) for px, py in points])
-                points = [(sx, sy - size + 1), (sx + size - 1, sy), (sx, sy + size - 1), (sx - size + 1, sy)]
-                pygame.draw.polygon(self.screen, civ.color, [(round(px), round(py)) for px, py in points])
-            else:
-                pygame.draw.circle(self.screen, (24, 27, 30), (round(sx), round(sy)), size + 1)
-                pygame.draw.circle(self.screen, civ.color, (round(sx), round(sy)), size)
-        if self.selected_tile:
-            tx, ty = self.selected_tile
-            sx = rect.x + tx * tile - self.camera_x
-            sy = rect.y + ty * tile - self.camera_y
-            pygame.draw.rect(self.screen, (255, 255, 255),
-                             (round(sx), round(sy), max(2, round(tile)), max(2, round(tile))), 2)
-        if self.show_minimap:
-            self.draw_minimap()
-
-    def draw_minimap(self):
-        rect = self.map_rect()
-        mini_w, mini_h = 160, 112
-        mini = pygame.Rect(rect.right - mini_w - 10, rect.y + 10, mini_w, mini_h)
-        pygame.draw.rect(self.screen, (16, 20, 24), mini)
-        sx, sy = mini_w / self.width, mini_h / self.height
-        for y in range(self.height):
-            for x in range(self.width):
-                color = BIOMES[self.world.tiles[y][x]]
-                owner = self.world.ownership[y][x]
-                if self.show_territory and owner:
-                    color = self._blend(color, self.world.civilizations[owner - 1].color, 0.43)
-                pygame.draw.rect(self.screen, color,
-                                 (mini.x + int(x * sx), mini.y + int(y * sy),
-                                  max(1, int(sx + 0.5)), max(1, int(sy + 0.5))))
-        for settlement in self.world.settlements:
-            px = mini.x + int((settlement.x + 0.5) * sx)
-            py = mini.y + int((settlement.y + 0.5) * sy)
-            color = self.world.civilizations[settlement.civilization_id - 1].color
-            pygame.draw.circle(self.screen, color, (px, py), 2 if settlement.settlement_type == "capital" else 1)
-        pygame.draw.rect(self.screen, (230, 235, 240), mini, 1)
-
-    def draw_sidebar(self):
-        w, h = self.screen.get_size()
-        x = w - PANEL_WIDTH
-        pygame.draw.rect(self.screen, PANEL, (x, TOP_BAR_HEIGHT, PANEL_WIDTH, h - TOP_BAR_HEIGHT - BOTTOM_BAR_HEIGHT))
-        px, y = x + 15, TOP_BAR_HEIGHT + 14
-        self.draw_text("WORLD INSPECTOR", px, y, TEXT, self.title_font)
-        y += 34
-        self.draw_text(f"Map: {self.width} × {self.height}", px, y, MUTED, self.small)
-        y += 18
-        self.draw_text(f"Seed: {self.seed}", px, y, MUTED, self.small)
-        y += 27
-        self.draw_text(f"CIVILIZATIONS ({len(self.world.civilizations)})", px, y, TEXT, self.title_font)
-        y += 31
-        for civ in self.world.civilizations:
-            row = pygame.Rect(px - 5, y - 2, PANEL_WIDTH - 20, 27)
-            if civ.civilization_id == self.selected_civ_id:
-                pygame.draw.rect(self.screen, (54, 65, 77), row, border_radius=4)
-            pygame.draw.circle(self.screen, civ.color, (px + 7, y + 9), 6)
-            self.draw_text(civ.name, px + 20, y, TEXT, self.small)
-            self.draw_text(f"{civ.territory_tiles:,}", x + PANEL_WIDTH - 54, y, MUTED, self.small)
-            y += 29
-        civ = next((c for c in self.world.civilizations if c.civilization_id == self.selected_civ_id), None)
-        if civ:
-            y += 6
-            pygame.draw.line(self.screen, (65, 76, 86), (px, y), (w - 15, y), 1)
-            y += 12
-            self.draw_text("CIVILIZATION DETAILS", px, y, TEXT, self.title_font)
-            y += 29
-            self.draw_text(civ.name, px, y, civ.color, self.font)
-            y += 25
-            self.draw_text(f"Capital: {civ.capital[0]}, {civ.capital[1]}", px, y, MUTED, self.small)
-            y += 20
-            self.draw_text(f"Territory: {civ.territory_tiles:,} tiles", px, y, MUTED, self.small)
-            y += 20
-            self.draw_text(f"Settlements: {len(civ.settlements)}", px, y, MUTED, self.small)
-            y += 26
-            self.draw_text("STARTING RESOURCES", px, y, TEXT, self.title_font)
-            y += 29
-            for resource, amount in civ.resources.items():
-                self.draw_text(resource.title(), px, y, MUTED, self.small)
-                self.draw_text(str(amount), x + PANEL_WIDTH - 48, y, TEXT, self.small)
-                y += 21
-        if self.selected_tile:
-            y = max(y + 8, h - 185)
-            pygame.draw.line(self.screen, (65, 76, 86), (px, y), (w - 15, y), 1)
-            y += 10
-            tx, ty = self.selected_tile
-            self.draw_text("SELECTED TILE", px, y, TEXT, self.title_font)
-            y += 26
-            self.draw_text(f"Position: {tx}, {ty}", px, y, MUTED, self.small)
-            y += 19
-            self.draw_text(f"Terrain: {self.world.tiles[ty][tx].title()}", px, y, MUTED, self.small)
-            y += 19
-            owner = self.world.civilization_at(tx, ty)
-            self.draw_text(f"Owner: {owner.name if owner else 'Unclaimed'}", px, y, MUTED, self.small)
-            y += 19
-            resource = self.world.resource_at(tx, ty)
-            if resource:
-                self.draw_text(f"Deposit: {resource.resource_type.title()} ({resource.amount})", px, y, MUTED, self.small)
+        pygame.draw.rect(self.screen, PANEL, (0, 0, self.screen.get_width(), TOP_BAR_HEIGHT))
+        self.screen.blit(self.title_font.render("CIVILIZATION WAR SIMULATOR", True, TEXT), (18, 7))
+        self.screen.blit(self.small.render("MILESTONE 3  |  MILITARY AND CONQUEST AI", True, MUTED), (20, 34))
+        labels = {"new": "New world [N]", "territory": "Territory [T]",
+                  "resources": "Resources [R]", "controls": "Controls"}
+        for key, rect in self.buttons().items():
+            pygame.draw.rect(self.screen, ACCENT if self.flags.get(key, True) else OFF, rect, border_radius=5)
+            surface = self.small.render(labels[key], True, (255, 255, 255))
+            self.screen.blit(surface, surface.get_rect(center=rect.center))
 
     def draw_bottom_bar(self):
-        h = self.screen.get_height()
-        pygame.draw.rect(self.screen, PANEL, (0, h - BOTTOM_BAR_HEIGHT, self.screen.get_width(), BOTTOM_BAR_HEIGHT))
-        self.draw_text(self.status, 14, h - 26, MUTED, self.small)
-        right = f"Zoom {self.zoom:.2f}x  |  {len(self.world.settlements)} settlements  |  {len(self.world.resources)} deposits  |  {self.clock.get_fps():.0f} FPS"
-        surf = self.small.render(right, True, MUTED)
-        self.screen.blit(surf, (self.screen.get_width() - surf.get_width() - 14, h - 26))
+        w, h = self.screen.get_size()
+        pygame.draw.rect(self.screen, PANEL, (0, h - BOTTOM_BAR_HEIGHT, w, BOTTOM_BAR_HEIGHT))
+        state = "PAUSED" if self.sim.paused else f"{self.sim.speed}x"
+        left = f"{state}  |  Time {self.sim.time:.0f}s  |  {self.status}"
+        right = (f"Zoom {self.camera.zoom:.2f}x  |  {len(self.sim.military.units)} units  |  "
+                 f"{self.sim.military.deaths} fallen  |  {self.clock.get_fps():.0f} FPS")
+        self.screen.blit(self.small.render(left, True, MUTED), (14, h - 26))
+        surface = self.small.render(right, True, MUTED)
+        self.screen.blit(surface, (w - surface.get_width() - 14, h - 26))
 
-    def zoom_at(self, mouse_pos, factor):
-        rect = self.map_rect()
-        if not rect.collidepoint(mouse_pos):
+    def select_at(self, position):
+        if not self.camera.viewport.collidepoint(position):
             return
-        old_tile = self.tile_size()
-        world_x = (mouse_pos[0] - rect.x + self.camera_x) / old_tile
-        world_y = (mouse_pos[1] - rect.y + self.camera_y) / old_tile
-        self.zoom = max(MIN_ZOOM, min(MAX_ZOOM, self.zoom * factor))
-        new_tile = self.tile_size()
-        self.camera_x = world_x * new_tile - (mouse_pos[0] - rect.x)
-        self.camera_y = world_y * new_tile - (mouse_pos[1] - rect.y)
-        self.clamp_camera()
-
-    def clamp_camera(self):
-        rect = self.map_rect()
-        self.camera_x = max(0, min(max(0, self.width * self.tile_size() - rect.width), self.camera_x))
-        self.camera_y = max(0, min(max(0, self.height * self.tile_size() - rect.height), self.camera_y))
-
-    def select_at(self, pos):
-        rect = self.map_rect()
-        if not rect.collidepoint(pos):
+        tx, ty = self.camera.screen_to_grid(position)
+        if not (0 <= tx < self.world.width and 0 <= ty < self.world.height):
             return
-        tile = self.tile_size()
-        tx = int((pos[0] - rect.x + self.camera_x) // tile)
-        ty = int((pos[1] - rect.y + self.camera_y) // tile)
-        if 0 <= tx < self.width and 0 <= ty < self.height:
-            self.selected_tile = (tx, ty)
-            civ = self.world.civilization_at(tx, ty)
-            settlement = self.world.settlement_at(tx, ty)
-            if settlement:
-                self.selected_civ_id = settlement.civilization_id
-            elif civ:
-                self.selected_civ_id = civ.civilization_id
-            self.status = f"Selected tile ({tx}, {ty})"
+        best, best_distance = None, 10.0
+        if self.flags["units"]:
+            for unit in self.sim.military.units.values():
+                d = math.dist(position, self.camera.grid_to_screen(unit.x, unit.y))
+                if d < best_distance:
+                    best, best_distance = unit, d
+        self.selected_unit = best.unit_id if best else 0
+        self.selected_tile = (tx, ty)
+        town = self.world.settlement_at(tx, ty)
+        owner = self.world.civilization_at(tx, ty)
+        if best:
+            self.selected_civ_id = best.civilization_id
+        elif town:
+            self.selected_civ_id = town.civilization_id
+        elif owner:
+            self.selected_civ_id = owner.civilization_id
+        self.sidebar.scroll = 0
+        self.status = f"Selected tile ({tx}, {ty})"
+
+    def left_click(self, position):
+        if self.controls.visible:
+            if self.controls.close_rect.collidepoint(position):
+                self.controls.visible = False
+            if self.controls.rect.collidepoint(position):
+                return
+        buttons = self.buttons()
+        if buttons["new"].collidepoint(position):
+            self.generate_world()
+        elif buttons["territory"].collidepoint(position):
+            self.flags["territory"] = not self.flags["territory"]
+        elif buttons["resources"].collidepoint(position):
+            self.flags["resources"] = not self.flags["resources"]
+        elif buttons["controls"].collidepoint(position):
+            if self.controls.visible:
+                self.controls.visible = False
+            else:
+                self.controls.open(self.screen.get_size())
+        elif self.sidebar.rect.collidepoint(position):
+            self.selected_civ_id = self.sidebar.click(position) or self.selected_civ_id
+        else:
+            self.select_at(position)
+
+    def handle_key(self, key):
+        if key == pygame.K_ESCAPE:
+            if self.controls.visible:
+                self.controls.visible = False
+            elif self.selected_tile or self.selected_unit:
+                self.selected_tile, self.selected_unit = None, 0
+            else:
+                return False
+        elif key == pygame.K_n:
+            self.generate_world()
+        elif key == pygame.K_f:
+            self.camera.fit()
+        elif key == pygame.K_c:
+            self.camera.center()
+        elif key == pygame.K_SPACE:
+            self.sim.paused = not self.sim.paused
+        elif key in SPEED_KEYS:
+            self.sim.speed = SPEED_KEYS[key]
+        elif key in TOGGLE_KEYS:
+            name = TOGGLE_KEYS[key]
+            self.flags[name] = not self.flags[name]
+        return True
 
     def handle_event(self, event):
         if event.type == pygame.QUIT:
             return False
         if event.type == pygame.VIDEORESIZE:
-            self.screen = pygame.display.set_mode(event.size, pygame.RESIZABLE)
-            self.fit_map()
+            size = (max(MIN_WINDOW_WIDTH, event.w), max(MIN_WINDOW_HEIGHT, event.h))
+            if size != self.screen.get_size() or size != event.size:
+                self.screen = pygame.display.set_mode(size, pygame.RESIZABLE)
+            self.camera.resize(self.map_rect())
+            self.drag_button = None
+        elif event.type == pygame.WINDOWFOCUSLOST:
+            self.drag_button = None
         elif event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_ESCAPE:
-                return False
-            if event.key == pygame.K_n:
-                self.generate_world()
-            elif event.key == pygame.K_f:
-                self.fit_map()
-            elif event.key == pygame.K_g:
-                self.show_grid = not self.show_grid
-            elif event.key == pygame.K_m:
-                self.show_minimap = not self.show_minimap
-            elif event.key == pygame.K_t:
-                self.show_territory = not self.show_territory
-            elif event.key == pygame.K_r:
-                self.show_resources = not self.show_resources
+            return self.handle_key(event.key)
         elif event.type == pygame.MOUSEWHEEL:
-            self.zoom_at(pygame.mouse.get_pos(), 1.15 if event.y > 0 else 1 / 1.15)
+            position = pygame.mouse.get_pos()
+            if self.controls.visible and self.controls.rect.collidepoint(position):
+                self.controls.scroll_by(event.y)
+            elif self.sidebar.rect.collidepoint(position):
+                self.sidebar.scroll_by(event.y)
+            elif self.camera.viewport.collidepoint(position) and event.y:
+                self.camera.zoom_at(position, ZOOM_STEP ** event.y)
         elif event.type == pygame.MOUSEBUTTONDOWN:
+            blocked = self.controls.visible and self.controls.rect.collidepoint(event.pos)
             if event.button in (2, 3):
-                self.dragging = True
-                self.last_mouse = event.pos
+                if self.drag_button is None and not blocked and self.camera.viewport.collidepoint(event.pos):
+                    self.drag_button = event.button
+                    self.last_mouse = event.pos
             elif event.button == 1:
-                w = self.screen.get_width()
-                if pygame.Rect(w - 370, 12, 105, 34).collidepoint(event.pos):
-                    self.generate_world()
-                elif pygame.Rect(w - 255, 12, 110, 34).collidepoint(event.pos):
-                    self.show_territory = not self.show_territory
-                elif pygame.Rect(w - 135, 12, 117, 34).collidepoint(event.pos):
-                    self.show_resources = not self.show_resources
-                else:
-                    self.select_at(event.pos)
+                self.left_click(event.pos)
         elif event.type == pygame.MOUSEBUTTONUP:
-            if event.button in (2, 3):
-                self.dragging = False
-        elif event.type == pygame.MOUSEMOTION and self.dragging:
-            dx = self.last_mouse[0] - event.pos[0]
-            dy = self.last_mouse[1] - event.pos[1]
-            self.camera_x += dx
-            self.camera_y += dy
-            self.last_mouse = event.pos
-            self.clamp_camera()
+            if event.button == self.drag_button:
+                self.drag_button = None
+        elif event.type == pygame.MOUSEMOTION and self.drag_button is not None:
+            if not event.buttons[self.drag_button - 1]:
+                self.drag_button = None
+            else:
+                self.camera.pan(event.pos[0] - self.last_mouse[0], event.pos[1] - self.last_mouse[1])
+                self.last_mouse = event.pos
         return True
 
     def run(self):
         running = True
         while running:
+            elapsed = self.clock.tick(FPS) / 1000
             for event in pygame.event.get():
                 if not self.handle_event(event):
                     running = False
                     break
             if running:
+                self.sim.advance(elapsed)
                 self.draw()
-                self.clock.tick(FPS)

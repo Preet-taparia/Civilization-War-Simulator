@@ -2,6 +2,7 @@ import random
 from dataclasses import dataclass, field
 
 from generation.noise import fractal_noise
+from military.pathfinding import Grid
 
 BIOMES = {
     "water": (42, 105, 158),
@@ -35,6 +36,7 @@ RESOURCE_COLORS = {
     "gold": (245, 205, 65),
 }
 
+
 @dataclass
 class Settlement:
     settlement_id: int
@@ -44,6 +46,7 @@ class Settlement:
     y: int
     settlement_type: str
 
+
 @dataclass
 class ResourceNode:
     resource_id: int
@@ -51,6 +54,7 @@ class ResourceNode:
     x: int
     y: int
     amount: int
+
 
 @dataclass
 class Civilization:
@@ -63,6 +67,7 @@ class Civilization:
     resources: dict = field(default_factory=lambda: {
         "food": 250, "wood": 180, "stone": 120, "iron": 40, "gold": 75
     })
+
 
 class World:
     def __init__(self, width, height, seed, civilization_count):
@@ -104,17 +109,21 @@ class World:
                     biome = "grass"
                 row.append(biome)
             self.tiles.append(row)
+        self.grid = Grid(self.tiles)
         self._place_civilizations(rng)
         self._assign_territories()
         self._place_settlements(rng)
         self._place_resources(rng)
 
     def _land_candidates(self):
+        if not self.grid.sizes:
+            return []
+        largest = max(self.grid.sizes, key=self.grid.sizes.get)
         return [
             (x, y)
             for y in range(2, self.height - 2)
             for x in range(2, self.width - 2)
-            if self.tiles[y][x] != "water"
+            if self.grid.component[y][x] == largest
         ]
 
     def _place_civilizations(self, rng):
@@ -141,8 +150,7 @@ class World:
                 name = f"{name} {index // len(CIVILIZATION_NAMES) + 1}"
             color = CIVILIZATION_COLORS[index % len(CIVILIZATION_COLORS)]
             self.civilizations.append(Civilization(civ_id, name, color, chosen))
-            if chosen in candidates:
-                candidates.remove(chosen)
+            candidates.remove(chosen)
         self.civilization_count = len(self.civilizations)
         self.starts = self.civilizations
 
@@ -173,13 +181,14 @@ class World:
 
     def _find_land_near(self, x, y, rng, min_radius=2, max_radius=18, occupied=None):
         occupied = occupied or set()
+        component = self.grid.component[y][x]
         for radius in range(min_radius, max_radius + 1):
             candidates = []
             for yy in range(max(1, y - radius), min(self.height - 1, y + radius + 1)):
                 for xx in range(max(1, x - radius), min(self.width - 1, x + radius + 1)):
                     if abs(xx - x) + abs(yy - y) > radius + 2:
                         continue
-                    if self.tiles[yy][xx] != "water" and (xx, yy) not in occupied:
+                    if self.grid.component[yy][xx] == component and (xx, yy) not in occupied:
                         candidates.append((xx, yy))
             if candidates:
                 return rng.choice(candidates)

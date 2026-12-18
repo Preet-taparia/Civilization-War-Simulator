@@ -20,6 +20,7 @@ def value_noise(width, height, seed, cells_x, cells_y):
             output[y][x] = a * (1.0 - fy) + b * fy
     return output
 
+
 def fractal_noise(width, height, seed, octaves=4):
     result = [[0.0] * width for _ in range(height)]
     total_weight = 0.0
